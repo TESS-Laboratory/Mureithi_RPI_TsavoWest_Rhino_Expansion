@@ -39,7 +39,7 @@ Included in the repository (*data/*):
 
 | File or folder | Description |
 |---|---|
-| *data/Country_Borders/* | Africa, Kenya and administrative boundaries, Kenya terrestrial protected areas, and *ken_pd_2020_1km.tif* (population density, 1 km). The script uses the Africa, Kenya admin and protected-area layers and the population raster. |
+| *data/Country_Borders/* | Africa, Kenya and administrative boundaries, Kenya terrestrial protected areas, and *ken_pd_2020_1km.tif* (population density, 1 km). The script uses the Kenya admin and protected-area layers and the population raster. The Africa map uses Natural Earth country boundaries (1:50m, which include South Sudan) from the *rnaturalearth* package instead of the Africa shapefile. |
 | *data/WDPA_Amboseli_Tsavo/* | World Database on Protected Areas polygons (April 2025) for national parks, reserves and community areas in the Amboseli–Tsavo landscape. The script uses Tsavo West and Chyulu Hills. |
 | *data/TsavoWest_Rhino_Zones/* | Boundaries of Ngulia Sanctuary and the Tsavo West Intensive Protection Zone (the Rhino Range). |
 | *data/Tsavo_Conservation_Areas/* | Tsavo Conservation Area parks (*TCAFInal.shp*, shipped without a projection file; coordinates are UTM 37S) and the TTWCA ranches (*RanchesTTWCA.shp*). The script uses these two layers. |

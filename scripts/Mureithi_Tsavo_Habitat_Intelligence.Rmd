@@ -11,7 +11,7 @@ output:
 # pacman::p_load() installs any missing package and then loads it, in one command
 if (!require("pacman")) install.packages("pacman")
 
-pacman::p_load(sf, terra, tidyverse, tidyterra, forcats, tmap, trend, slider, viridis, scales, hexbin, scico, grid, elevatr, whitebox, here, rgbif, ranger)
+pacman::p_load(sf, terra, tidyverse, tidyterra, forcats, tmap, rnaturalearth, rnaturalearthdata, trend, slider, viridis, scales, hexbin, scico, grid, elevatr, whitebox, here, rgbif, ranger)
 
 # DATA HANDLING#
 # tidyverse -> for data manipulation, cleaning, and visualisation in a cohesive framework
@@ -26,6 +26,8 @@ pacman::p_load(sf, terra, tidyverse, tidyterra, forcats, tmap, trend, slider, vi
 # terra -> for handling and processing raster data
 # tidyterra -> for using tidyverse tools on terra objects
 # tmap -> for creating thematic maps
+# rnaturalearth -> for country boundaries from Natural Earth (the Africa map)
+# rnaturalearthdata -> the Natural Earth 1:50m data that rnaturalearth reads
 
 # VISUALISATION#
 # viridis -> for perceptually uniform color palettes
@@ -71,9 +73,20 @@ Basemaps <- c("Esri.WorldImagery", "OpenStreetMap", "Esri.WorldGrayCanvas", "Esr
 ```
 
 ```{r}
-# Africa Country Boundary import
+# Africa Country Boundary import (Natural Earth 1:50m)
+# Natural Earth replaces the older simplified shapefile, which did not show South Sudan.
+# Somaliland is a separate polygon in Natural Earth; it is merged into Somalia so each country appears once.
 
-Africa.Country.Boundaries <- st_read(Data.Path("Country_Borders", "africa_country_boundaries_simplified_wgs84.shp"))
+Africa.Country.Boundaries <- ne_countries(
+  scale = "medium",
+  continent = "Africa",
+  returnclass = "sf"
+) %>%
+  mutate(name = if_else(name == "Somaliland", "Somalia", name)) %>%
+  group_by(name) %>%
+  summarise(.groups = "drop")
+
+stopifnot(all(c("S. Sudan", "Kenya") %in% Africa.Country.Boundaries$name))
 ```
 
 ```{r}
@@ -85,7 +98,7 @@ tm_shape(Africa.Country.Boundaries) +
     col = "black",
     lwd = 1,
     fill_alpha = 0.4,
-    id = "Level_4_Na"
+    id = "name"
   ) +
   tm_title("Africa Country Boundaries") +
   tm_view(
@@ -659,7 +672,7 @@ for statistical comparison
 
 ```{r}
 # Name RPI layers by Hydrological Year
-# 22 hydrological years: Sep 2000–Aug 2001 to Sep 2021–Aug 2022
+# 23 hydrological years: Sep 2000–Aug 2001 to Sep 2022–Aug 2023
 
 n_years <- nlyr(RPI)
 
@@ -667,7 +680,7 @@ Hydro.Year.Labels <- paste0(
   2000:(2000 + n_years - 1), "-",
   substr(2001:(2001 + n_years - 1), 3, 4)
 )
-# e.g. "2000-01", "2001-02", ..., "2021-22"
+# e.g. "2000-01", "2001-02", ..., "2022-23"
 
 names(RPI) <- Hydro.Year.Labels
 ```
@@ -1074,7 +1087,7 @@ print(Unified.Zone.Profile)
 
 ## SECTION 2: Temporal Trend Analysis
 
-Theil-Sen slopes across the 22-year RPI time series (2000–2023)  
+Theil-Sen slopes across the 23-year RPI time series (2000–2023)  
 Answering: has the RPI gap between the Rhino Range and the  
 rest of Tsavo West been growing, shrinking, or stable?
 
@@ -1108,7 +1121,7 @@ RPI.Zone.Annual.Summary |>
 
 ```{r}
 # Step 2: Zone-level Theil-Sen slopes
-  # Applied to each zone's 22-year annual mean RPI time series
+  # Applied to each zone's 23-year annual mean RPI time series
   # trend::sens.slope() performs both:
   #   → Sen's slope (median of all pairwise slopes) = magnitude
   #   → Mann-Kendall test = statistical significance
@@ -1147,7 +1160,7 @@ print(RPI.Zone.Trends)
 
 ```{r}
 # Step 3: Pixel-level Theil-Sen slope raster
-  # Applied to each pixel's 22-year RPI time series independently
+  # Applied to each pixel's 23-year RPI time series independently
   # Produces a 2-band raster:
   #   Band 1 → Sen's slope (trend magnitude per year)
   #   Band 2 → Mann-Kendall p-value (statistical significance)
@@ -2144,7 +2157,7 @@ Fig4.1.RPI.Shrub <- ggplot(
     subtitle = "Each hexagon represents pixel density. Green line = LOESS smoother with 95% CI.",
     x        = "Shrubland Cover (%)",
     y        = "Mean RPI (2000–2023)",
-    caption  = "Mean RPI averaged across 22 hydrological years per pixel. Shrubland cover from ESA WorldCover resampled to 500m."
+    caption  = "Mean RPI averaged across 23 hydrological years per pixel. Shrubland cover from ESA WorldCover resampled to 500m."
   ) +
 
   theme_rpi()
@@ -2211,7 +2224,7 @@ Fig4.2.RPI.Grass <- ggplot(
     subtitle = "Each hexagon represents pixel density. Orange line = LOESS smoother with 95% CI.",
     x        = "Grassland Cover (%)",
     y        = "Mean RPI (2000–2023)",
-    caption  = "Mean RPI averaged across 22 hydrological years per pixel. Grassland cover from ESA WorldCover resampled to 500m."
+    caption  = "Mean RPI averaged across 23 hydrological years per pixel. Grassland cover from ESA WorldCover resampled to 500m."
   ) +
 
   theme_rpi()
@@ -2415,7 +2428,7 @@ Integrating topographic and hydrological variables into Tsavo West Rhino Expansi
 ```{r}
 # Step 1: Download SRTM DEM for Tsavo West
   # Using elevatr — automatically tiles and mosaics SRTM data
-    # z = 10 → ~76m resolution, appropriate for Tsavo West's 9,065 km²
+    # z = 10 → ~76m resolution, appropriate for Tsavo West's ~7,020 km²
       # z = 11 → ~38m, usable but memory-intensive for this extent
 
 DEM.File.Path <- Data.Path("Terrain", "TsavoWest_DEM.tif")
@@ -2625,7 +2638,7 @@ names(TsavoWest.SCA) <- "SCA"
 ```{r}
 # Step 6: Stream Extraction
   # At ~76m resolution: 76 × 76 = 5,776 m² per pixel
-    # Threshold of 500 pixels = ~289 ha contributing area
+    # Threshold of 5,000 pixels = ~28.9 km² (~2,888 ha) contributing area
       # Captures meaningful seasonal drainage lines (luggas) relevant to rhino water access
 
 # N/B!
@@ -3056,7 +3069,7 @@ Map.Hydro.Combined <- tm_shape(TsavoWest.TWI) +
   tm_borders(col = "black", lwd = 2) +
   tm_shape(TsavoWest.Rhino.Range) +
   tm_polygons(fill = NA, fill_alpha = 0, col = "white", lwd = 2, id = "NAME") +
-  tm_title("Hydrological Network + Soil Moisture Potential\nBlue lines = drainage network (contributing area > 289 ha)") +
+  tm_title("Hydrological Network + Soil Moisture Potential\nBlue lines = drainage network (contributing area > ~29 km²)") +
   tm_layout(legend.outside = TRUE) +
   tm_view(basemap.server = Basemaps)
 
@@ -3121,7 +3134,7 @@ FigB1.Terrain.Profiles <- ggplot(
     subtitle = "Violin + boxplot shows full pixel-level distribution per zone",
     x        = NULL,
     y        = "Value",
-    caption  = "SRTM DEM at ~76m resolution. Distance to water derived from D8 flow accumulation (threshold = 289 ha)."
+    caption  = "SRTM DEM at ~76m resolution. Distance to water derived from D8 flow accumulation (threshold = 5,000 cells, ~29 km²)."
   ) +
   theme_rpi() +
   theme(legend.position = "none")
@@ -3162,7 +3175,7 @@ FigB2.RPI.Elevation <- ggplot(
     subtitle = "Purple shading = Ngulia Hills elevation band (>1200m) | Green line = LOESS smoother",
     x        = "Elevation (m asl)",
     y        = "Mean RPI (2000–2023)",
-    caption  = "Elevation from SRTM DEM (~76m). RPI averaged across 22 hydrological years per pixel."
+    caption  = "Elevation from SRTM DEM (~76m). RPI averaged across 23 hydrological years per pixel."
   ) +
   theme_rpi()
 
@@ -3202,7 +3215,7 @@ FigB3.RPI.DistWater <- ggplot(
     subtitle = "Orange dashed line = 2km critical threshold for daily rhino water access",
     x        = "Distance to Nearest Water Source (km)",
     y        = "Mean RPI (2000–2023)",
-    caption  = "Distance to water derived from stream network (D8 flow accumulation, threshold = 289 ha contributing area)."
+    caption  = "Distance to water derived from stream network (D8 flow accumulation, threshold = 5,000 cells, ~29 km² contributing area)."
   ) +
   theme_rpi()
 
@@ -3966,7 +3979,7 @@ Cheetahs range widely across park boundaries, so the study area is the whole TCA
 
 HSM.Template.Cheetah <- make_hsm_template(HSM.AOI.Cheetah, HSM.Config$Grain.m, HSM.Config$CRS)
 
-# The DEM for the whole TCA is downloaded once (SRTM via elevatr, ~300 m) and cached
+# The DEM for the whole TCA is downloaded once (SRTM via elevatr, z = 9, ~150 m) and cached
 HSM.DEM.TCA <- Data.Path("Terrain", "TCA_DEM.tif")
 
 if (!file.exists(HSM.DEM.TCA)) {

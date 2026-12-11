@@ -469,7 +469,7 @@ ext.rasters   <- unique(unlist(regmatches(analysis.text, gregexpr("(?<=rast\\(\"
 ext.rasters   <- ext.rasters[file.exists(ext.rasters)]
 project.files <- c(
   list.files(here("data", "gee_exports"), pattern = "\\.tif$", full.names = TRUE),
-  here("data", "Country_Borders", c("africa_country_boundaries_simplified_wgs84.shp", "kenya_admin_boundary_wgs84.shp",
+  here("data", "Country_Borders", c("kenya_admin_boundary_wgs84.shp",       # the Africa map uses Natural Earth (rnaturalearthdata)
                                     "kenya_terrestrial_protected_areas_wgs84.shp", "ken_pd_2020_1km.tif")),
   list.files(here("data", "TsavoWest_Rhino_Zones"), pattern = "\\.shp$", full.names = TRUE),
   list.files(here("data", "Tsavo_Conservation_Areas"), pattern = "^(TCAFInal|RanchesTTWCA)\\.shp$", full.names = TRUE),

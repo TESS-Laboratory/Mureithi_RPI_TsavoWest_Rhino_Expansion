@@ -6,7 +6,6 @@
 "data/gee_exports/chirps_rain_2010_2024.tif",TRUE,0.04,"a807049017b22d0fa3089f5c7c2af75a"
 "data/gee_exports/jrc_surface_water_90m.tif",TRUE,0.14,"0e8e3014a11483c0bc69cec50faa72b4"
 "data/gee_exports/modis_ndvi_2010_2024.tif",TRUE,11.92,"cf3c8dca8d91116f557c1498de504652"
-"data/Country_Borders/africa_country_boundaries_simplified_wgs84.shp",TRUE,0.65,"b83533392447971e0e1ce3b4d480aa0d"
 "data/Country_Borders/kenya_admin_boundary_wgs84.shp",TRUE,0.18,"27336ca2a5ec78c24596b3a789aad531"
 "data/Country_Borders/kenya_terrestrial_protected_areas_wgs84.shp",TRUE,1.58,"788da6ddb3f1a07fc457e9a9a13c96f5"
 "data/Country_Borders/ken_pd_2020_1km.tif",TRUE,2.99,"1c89896edab5d5be52682f5295f4355d"

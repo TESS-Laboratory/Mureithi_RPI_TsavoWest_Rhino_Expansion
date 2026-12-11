@@ -20,14 +20,18 @@ attached base packages:
 [8] base     
 
 other attached packages:
- [1] ranger_0.18.0     rgbif_3.9.0       whitebox_2.4.3    elevatr_0.99.1   
- [5] scico_1.5.0       hexbin_1.28.5     scales_1.3.0      viridis_0.6.5    
- [9] viridisLite_0.4.2 slider_0.3.2      trend_1.1.6       tidyterra_0.6.1  
-[13] lubridate_1.9.3   forcats_1.0.0     stringr_1.5.1     dplyr_1.1.4      
-[17] purrr_1.0.2       readr_2.1.5       tidyr_1.3.1       tibble_3.2.1     
-[21] ggplot2_3.5.2     tidyverse_2.0.0   terra_1.8-54      sf_1.0-19        
-[25] patchwork_1.3.0   magick_2.8.5      tmap_4.1          jsonlite_1.8.9   
-[29] ragg_1.3.3        knitr_1.48        here_1.0.1        pacman_0.5.1     
+ [1] ranger_0.18.0           rgbif_3.9.0             whitebox_2.4.3         
+ [4] elevatr_0.99.1          scico_1.5.0             hexbin_1.28.5          
+ [7] scales_1.3.0            viridis_0.6.5           viridisLite_0.4.2      
+[10] slider_0.3.2            trend_1.1.6             rnaturalearthdata_1.0.0
+[13] rnaturalearth_1.0.1     tidyterra_0.6.1         lubridate_1.9.3        
+[16] forcats_1.0.0           stringr_1.5.1           dplyr_1.1.4            
+[19] purrr_1.0.2             readr_2.1.5             tidyr_1.3.1            
+[22] tibble_3.2.1            ggplot2_3.5.2           tidyverse_2.0.0        
+[25] terra_1.8-54            sf_1.0-19               patchwork_1.3.0        
+[28] magick_2.8.5            tmap_4.1                jsonlite_1.8.9         
+[31] ragg_1.3.3              knitr_1.48              here_1.0.1             
+[34] pacman_0.5.1           
 
 loaded via a namespace (and not attached):
  [1] DBI_1.2.3               gridExtra_2.3           tmaptools_3.2          

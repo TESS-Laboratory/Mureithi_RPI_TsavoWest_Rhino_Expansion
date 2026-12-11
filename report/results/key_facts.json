@@ -1,8 +1,8 @@
 {
-  "generated": "2026-11-10 16:03",
+  "generated": "2026-12-11 15:27",
   "analysis": "Mureithi_Tsavo_Habitat_Intelligence.Rmd",
-  "analysis_md5": "6569851d7a3491cde72f0fe441db0711",
-  "git_commit": "2306b99",
+  "analysis_md5": "6a5e71550b0a8fea8b68f79bd0713930",
+  "git_commit": "5b9ebac",
   "git_dirty": true,
   "zone_area_km2": {
     "tsavo_west": 7020,

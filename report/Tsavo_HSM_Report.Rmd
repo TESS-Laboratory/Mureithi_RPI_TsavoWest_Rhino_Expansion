@@ -165,7 +165,7 @@ Captions <- c(
     "White areas inside the outline have no data: gaps between the units, the strip without RPI data in Tsavo West and cells with incomplete predictors (for example non-rangeland cover)."),
 
   # ---- Appendix A ----
-  "app-africa"    = "Reference map: country boundaries of Africa (simplified, WGS 84).",
+  "app-africa"    = "Reference map: country boundaries of Africa from Natural Earth at 1:50m (WGS 84), loaded with the *rnaturalearth* package [@massicotte2023]. South Sudan is shown; Somaliland is merged into Somalia.",
   "app-kenya"     = "Reference map: administrative boundary of Kenya.",
   "app-pas"       = "Kenya's terrestrial protected areas (green) within Kenya (grey).",
   "app-tw"        = "Tsavo West National Park (WDPA polygon, April 2025).",
@@ -343,10 +343,10 @@ Data.Sources <- data.frame(
               "Flow accumulation, drainage lines, topographic wetness index (TWI) and distance to the drainage network from WhiteboxTools",
               "JRC surface-water occurrence (exported at 90 m), CHIRPS rainfall 2010-2024 (about 5.6 km) and MODIS NDVI 2010-2024 (250 m)",
               "Kenya population density 2020, 1 km (file ken_pd_2020_1km.tif; original source to be added)",
-              "Parks (WDPA, April 2025); Ngulia Sanctuary and IPZ polygons; TCA parks and TTWCA ranches",
+              "Parks (WDPA, April 2025); Ngulia Sanctuary and IPZ polygons; TCA parks and TTWCA ranches; Africa country boundaries (Natural Earth, 1:50m)",
               "GBIF occurrence records (rgbif) and, optionally, precise records supplied by KWS or AWF"),
   Source = c("[@lomax2025; @lomax2025data]", "[@lomax2025data]", "[@zhang2019]", "[@zanaga2021]", "[@farr2007]; TWI [@beven1979]; TRI [@riley1999]",
-             "[@lindsay2016]", "[@pekel2016; @funk2015; @didan2021]", "-", "WDPA; project files", "[@gbif2026; @chamberlain2025]"),
+             "[@lindsay2016]", "[@pekel2016; @funk2015; @didan2021]", "-", "WDPA; project files; [@massicotte2023]", "[@gbif2026; @chamberlain2025]"),
   check.names = FALSE)
 knitr::kable(Data.Sources, caption = tab_cap("data-sources"))
 ```
@@ -771,7 +771,7 @@ knitr::kable(Inv, row.names = FALSE, caption = tab_cap("app-inventory"))
 
 ```{r t-software}
 Pkg <- rd("package_versions.csv")
-keep <- c("terra", "sf", "tmap", "ranger", "rgbif", "trend", "slider", "dplyr", "tidyr", "readr", "ggplot2", "patchwork", "tidyterra", "elevatr", "whitebox", "scico", "here", "knitr", "rmarkdown", "jsonlite", "magick", "ragg")
+keep <- c("terra", "sf", "tmap", "ranger", "rgbif", "trend", "slider", "dplyr", "tidyr", "readr", "ggplot2", "patchwork", "tidyterra", "elevatr", "whitebox", "rnaturalearth", "rnaturalearthdata", "scico", "here", "knitr", "rmarkdown", "jsonlite", "magick", "ragg")
 Pkg <- Pkg[match(keep, Pkg$package), ]; Pkg <- Pkg[!is.na(Pkg$package), ]
 rv  <- sub("^R version ", "", grep("^R version", readLines(file.path(Res.Dir, "session_info.txt"), warn = FALSE), value = TRUE)[1])
 Sw  <- rbind(data.frame(package = "R", version = rv), Pkg)
