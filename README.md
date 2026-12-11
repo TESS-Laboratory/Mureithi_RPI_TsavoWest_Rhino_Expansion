@@ -1,6 +1,4 @@
 # Habitat Intelligence Framework for two Key Species in Tsavo Conservation Area (RPI, terrain and habitat suitability models)
-A permanent version of this repository is archived at [DOI - to be added once a release is archived, e.g. on Zenodo]. Journal reference: [to be added].
-
 Use of this code is licensed under Licence: [![Licence: GPL v3] (https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0).
 
 Contact Isaac Mureithi at [IMureithi@awf.org / I.N.Mureithi@exeter.ac.uk] (ORCID: [[ORCID iD](https://orcid.org/0009-0009-2318-2568)]).
