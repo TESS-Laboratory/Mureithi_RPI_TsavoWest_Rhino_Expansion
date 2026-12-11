@@ -1,0 +1,874 @@
+---
+title: "Tsavo habitat intelligence: code walkthrough"
+subtitle: "How the analysis code works, step by step, and what each map and figure shows"
+author: "Isaac Nduta Mureithi"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 2
+    toc_float:
+      collapsed: true
+    number_sections: true
+    code_folding: hide
+    code_download: true
+    theme: flatly
+    highlight: tango
+---
+
+```{r setup, include = FALSE}
+# =====================================================================================================
+# HOW THIS PAGE WORKS
+#   * The code shown on this page is read directly from the project scripts when the page is knitted,
+#     so it always matches them:  scripts/Mureithi_Tsavo_Habitat_Intelligence.Rmd (the analysis),
+#     scripts/Report_Assets.R (figure export) and scripts/gee/01_TCA_HSM_predictors_export.js (Earth Engine).
+#   * The code is DISPLAYED, not run (eval = FALSE), so knitting takes seconds and does not need the
+#     large RPI / PML_V2 rasters. The maps are the PNGs that scripts/Report_Assets.R exported from the same
+#     analysis script into report/figures (re-run it after changing the analysis).
+#   * Every chunk of the analysis script and every PNG in report/figures is shown somewhere on the page;
+#     anything new that has not been described yet is listed automatically in the last section.
+# =====================================================================================================
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE, fig.align = "center")
+
+Analysis.File <- file.path("..", "scripts", "Mureithi_Tsavo_Habitat_Intelligence.Rmd")
+Assets.File   <- file.path("..", "scripts", "Report_Assets.R")
+GEE.File      <- file.path("..", "scripts", "gee", "01_TCA_HSM_predictors_export.js")
+Fig.Dir       <- "figures"
+Res.Dir       <- "results"
+
+Facts <- jsonlite::fromJSON(file.path(Res.Dir, "key_facts.json"))
+rd    <- function(f) utils::read.csv(file.path(Res.Dir, f), check.names = FALSE, stringsAsFactors = FALSE)
+fx    <- function(x, d = 2) formatC(x, format = "f", digits = d, big.mark = ",")
+
+# ---- split the analysis script into its code chunks ----
+A      <- readLines(Analysis.File, warn = FALSE, encoding = "UTF-8")
+starts <- grep("^```\\{r", A)
+fences <- grep("^```\\s*$", A)
+ends   <- vapply(starts, function(s) fences[fences > s][1], integer(1))
+Chunks <- data.frame(id = seq_along(starts), start = starts, end = ends)
+Chunk.Code <- lapply(seq_along(starts), function(i) if (ends[i] - starts[i] > 1) A[(starts[i] + 1):(ends[i] - 1)] else character(0))
+Shown  <- integer(0)
+.code  <- ""
+
+# Find the one chunk that contains a marker (a piece of text, usually its first comment line)
+find_chunk <- function(marker) {
+  hit <- which(vapply(Chunk.Code, function(x) any(grepl(marker, x, fixed = TRUE)), logical(1)))
+  if (length(hit) != 1) stop("The marker '", marker, "' matches ", length(hit), " chunks of the analysis script; use a more specific marker")
+  hit
+}
+
+# Load the code of the chunks from 'from' to 'to' (inclusive) for the next code block, and return a short note on where it comes from
+src <- function(from, to = from) {
+  i <- find_chunk(from); j <- find_chunk(to)
+  if (j < i) stop("'", to, "' comes before '", from, "' in the analysis script")
+  ids <- i:j
+  Shown <<- union(Shown, ids)
+  .code <<- unlist(lapply(ids, function(k) c(sprintf("# ---- chunk %d (lines %d-%d of the analysis script) ----", k, Chunks$start[k], Chunks$end[k]), Chunk.Code[[k]], "")))
+  sprintf("Code: chunk%s %s, lines %d-%d of scripts/Mureithi_Tsavo_Habitat_Intelligence.Rmd", if (i == j) "" else "s",
+          if (i == j) i else paste0(i, "-", j), Chunks$start[i], Chunks$end[j])
+}
+
+# Load a block of lines from another script: from the line containing 'from' up to the line before 'to' (or to the end)
+src_lines <- function(file, from, to = NULL, label) {
+  L <- readLines(file, warn = FALSE, encoding = "UTF-8")
+  i <- grep(from, L, fixed = TRUE)[1]
+  j <- if (is.null(to)) length(L) else grep(to, L, fixed = TRUE)[1] - 1
+  if (is.na(i) || is.na(j) || j < i) stop("Could not find '", from, "' in ", file)
+  .code <<- L[i:j]
+  sprintf("Code: lines %d-%d of %s", i, j, label)
+}
+
+# ---- maps and figures: each sits in a box that can be opened and closed, with its explanation beneath ----
+Fig.N    <- 1            # Figure 1 is the workflow diagram drawn on this page
+Fig.Used <- character(0)
+map_fig <- function(file, title, text, width = "100%") {
+  if (!file.exists(file.path(Fig.Dir, file))) stop("Figure not found in report/figures: ", file)
+  Fig.N    <<- Fig.N + 1
+  Fig.Used <<- c(Fig.Used, file)
+  cat(sprintf('\n<details class="map" open>\n<summary>Figure %d. %s</summary>\n\n![**Figure %d.** %s](%s/%s){width=%s}\n\n</details>\n\n',
+              Fig.N, title, Fig.N, text, Fig.Dir, file, width))
+}
+
+kbl <- function(x, ...) knitr::kable(x, ..., format.args = list(big.mark = ","), row.names = FALSE)
+
+# ---- are the exported figures up to date with the analysis script? ----
+Script.MD5   <- unname(tools::md5sum(Analysis.File))
+Figs.Current <- identical(Script.MD5, Facts$analysis_md5)
+```
+
+```{css, echo = FALSE}
+details.map { border: 1px solid #d9dee3; border-radius: 6px; padding: 0.35em 1em 0.6em; margin: 0.8em 0 1.6em; background: #fbfcfd; }
+details.map > summary { cursor: pointer; font-weight: 600; color: #2c3e50; padding: 0.35em 0; }
+details.map > summary:hover { color: #18bc9c; }
+details.map .figure, details.map figure { text-align: center; margin: 0.4em 0 0; }
+details.map .caption, details.map figcaption { text-align: left; font-size: 0.93em; color: #3d4b57; margin: 0.6em 0 0.2em; line-height: 1.45; }
+.src-note { display: block; font-size: 0.85em; color: #6c7a89; margin: 0.6em 0 0.1em; }
+.note { border-left: 4px solid #f39c12; background: #fef7ea; padding: 0.6em 1em; margin: 1em 0; }
+.warn { border-left: 4px solid #e74c3c; background: #fdecea; padding: 0.6em 1em; margin: 1em 0; }
+#map-controls { position: fixed; right: 18px; bottom: 18px; z-index: 1050; background: #ffffff; border: 1px solid #cfd6dc; border-radius: 6px;
+                padding: 6px 8px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15); font-size: 0.85em; }
+#map-controls .lbl { display: block; color: #6c7a89; margin: 0 2px 3px; }
+#map-controls button { margin: 2px; }
+pre { max-height: 640px; overflow-y: auto; }
+```
+
+<div id="map-controls">
+<span class="lbl">Show or hide everything</span>
+<button type="button" class="btn btn-default btn-xs" onclick="document.querySelectorAll('details.map').forEach(function (d) { d.open = true; });">Show all maps</button>
+<button type="button" class="btn btn-default btn-xs" onclick="document.querySelectorAll('details.map').forEach(function (d) { d.open = false; });">Hide all maps</button><br>
+<button type="button" class="btn btn-default btn-xs" onclick="$('div.r-code-collapse').collapse('show');">Show all code</button>
+<button type="button" class="btn btn-default btn-xs" onclick="$('div.r-code-collapse').collapse('hide');">Hide all code</button>
+</div>
+
+```{r stale-warning, results = "asis"}
+if (!Figs.Current) cat('::: {.warn}\n**The analysis script has changed since the maps were exported.** The code on this page is the current code, but the maps come from an earlier version. Run `source("scripts/Report_Assets.R")` and knit this page again.\n:::\n')
+```
+
+# How to use this page
+
+This page walks through the code of the Tsavo habitat intelligence project in the order it runs. Each step has three parts:
+
+1. **A plain-language explanation** of what the step does, what goes in and what comes out.
+2. **The code itself**, hidden by default. Click **Show** on the right of a block to see it, and **Hide** to fold it again. The **Code** menu at the top right of the page shows or hides all code at once.
+3. **The maps and figures** the step produces. Each one sits in a box with an explanation beneath it; click its title bar to close or reopen it.
+
+The floating panel at the bottom right of the window shows or hides all maps or all code in one click.
+
+The code is read directly from the project scripts every time this page is knitted, so it is always the code that is in the repository. The line numbers refer to *scripts/Mureithi_Tsavo_Habitat_Intelligence.Rmd* (`r length(A)` lines, `r nrow(Chunks)` code chunks). The maps are the images that *scripts/Report_Assets.R* exported from the same script (generated on `r Facts$generated`).
+
+# The workflow at a glance
+
+```{r workflow, fig.width = 7.4, fig.height = 3.2, out.width = "100%", fig.cap = "**Figure 1.** How the pieces fit together. The analysis script turns the input data into zone statistics, a 500 m predictor stack and cleaned species records, then runs the analyses. The export script re-runs the analysis and saves every figure and table that the report and this page read."}
+library(ggplot2)
+stages <- data.frame(x0 = c(0, 2.65, 5.3, 7.95), x1 = c(2.4, 5.05, 7.7, 10.35),
+                     title = c("1  Data", "2  Processing", "3  Analyses", "4  Outputs"),
+                     fill  = c("#dfeaf5", "#e4f1de", "#fdebd0", "#eddff0"))
+items <- list(
+  c("RPI v2 (23 years)", "PML_V2 fluxes", "Land cover (MODIS, ESA)", "SRTM DEM", "CHIRPS, NDVI, JRC water (Earth Engine)", "GBIF or supplied records", "Park and zone boundaries"),
+  c("Zonal pixel extraction", "Terrain and hydrology (WhiteboxTools)", "500 m predictor stack", "Collinearity filter", "Record cleaning"),
+  c("RPI trends and productivity gap (Theil-Sen)", "Land cover, terrain, water vs RPI (Spearman)", "Rhino model (random forest)", "Cheetah expert-prior index", "Water-layer sensitivity"),
+  c("Figures and tables", "Suitability rasters", "Candidate expansion areas", "Reproducibility record", "Report and this page"))
+txt <- vapply(items, function(i) paste(unlist(lapply(i, function(s) paste(strwrap(s, 24, initial = "• ", prefix = "   "), collapse = "\n"))), collapse = "\n"), "")
+ggplot() +
+  geom_rect(data = stages, aes(xmin = x0, xmax = x1, ymin = 4.2, ymax = 10, fill = fill), colour = "grey35", linewidth = 0.4) +
+  scale_fill_identity() +
+  geom_text(data = stages, aes(x = (x0 + x1) / 2, y = 9.35, label = title), fontface = "bold", size = 3.6) +
+  geom_text(data = cbind(stages, txt = txt), aes(x = x0 + 0.12, y = 8.6, label = txt), hjust = 0, vjust = 1, size = 2.7, lineheight = 1.05) +
+  annotate("segment", x = c(2.4, 5.05, 7.7), xend = c(2.65, 5.3, 7.95), y = 7.1, yend = 7.1, arrow = arrow(length = unit(0.12, "in")), linewidth = 0.7) +
+  annotate("segment", x = c(0, 7.95), xend = c(7.7, 10.35), y = 3.7, yend = 3.7, linewidth = 0.4, colour = "grey30") +
+  annotate("text", x = 3.85, y = 3.1, label = "scripts/Mureithi_Tsavo_Habitat_Intelligence.Rmd", size = 2.8, fontface = "italic") +
+  annotate("text", x = 9.15, y = 3.1, label = "scripts/Report_Assets.R", size = 2.8, fontface = "italic") +
+  coord_cartesian(xlim = c(-0.1, 10.45), ylim = c(2.5, 10.2), expand = FALSE) +
+  theme_void()
+```
+
+The analysis script is organised in sections. The table shows where each one starts and what it produces.
+
+```{r sections-table}
+sec_line <- function(pattern) grep(pattern, A, fixed = TRUE)[1]
+Sections <- data.frame(
+  Section = c("Setup and study area", "Preliminary: Kenya-wide layers", "1. Zone-level RPI summaries", "2. Temporal trend analysis", "3. Habitat gap analysis",
+              "4A. Land cover x RPI", "4B. Terrain and hydrology", "5. Habitat suitability models"),
+  `Starts at line` = c(1, sec_line("### Preliminary Section"), sec_line("## SECTION 1:"), sec_line("## SECTION 2:"), sec_line("## SECTION 3:"),
+                       sec_line("## SECTION 4(A)"), sec_line("## SECTION 4B: Terrain"), sec_line("## SECTION 5:")),
+  `What it produces` = c("Packages, paths, boundaries, zones and the study-area maps; mean RPI maps for each zone",
+                         "Maps of RPI model quality, PML_V2 fluxes and land cover across Kenya",
+                         "Pixel values and summary tables of RPI, fluxes and land cover for five zones",
+                         "Theil-Sen trends for zones and pixels, the productivity gap and the trend maps",
+                         "Figures comparing the Rhino Range with the rest of Tsavo West",
+                         "Pixel-level relationships between RPI, land cover and fluxes",
+                         "Slope, ruggedness, wetness, streams and distance to water; terrain maps and figures",
+                         "Black rhino random-forest model, candidate expansion areas and the cheetah index"),
+  check.names = FALSE)
+kbl(Sections)
+```
+
+# Setting up: packages, paths and data
+
+**What this does.** Every later step depends on these chunks. They load the R packages, set where the data are, start WhiteboxTools (the hydrology engine used in Section 4B) and read the RPI raster stack.
+
+* `pacman::p_load()` installs any missing package and loads it, so the script runs on a new computer.
+* Project paths are built with `here()` from the folder that holds the *.Rproj* file, so the script works on any machine. The four large rasters (RPI, RPI temporal performance, PML_V2 and the land-cover "StudyPixels") live outside the repository and keep absolute paths, which you edit to point to your copy.
+* `rast()` (package *terra*) reads the RPI GeoTIFF: one layer per hydrological year (`r Facts$rpi$layers` layers, `r Facts$rpi$first_layer` to `r Facts$rpi$last_layer`).
+* `tmap_mode("view")` makes the maps interactive in RStudio, with a choice of basemaps. The export script switches tmap to static mode so that every map can be saved as an image.
+
+[`r src("# Load libraries", "# Basemaps offered in every interactive map")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+# Study area and boundaries
+
+**What this does.** These chunks read the boundary files with `st_read()` (package *sf*), check that they share one coordinate reference system, and map each area. The Africa layer is the exception: it comes from Natural Earth through `rnaturalearth::ne_countries()`, whose 1:50m data ship with the *rnaturalearthdata* package, so nothing is downloaded. The Rhino Range used throughout is built here: Ngulia Sanctuary and the Intensive Protection Zone (IPZ) are given a `ZONE` attribute and stacked into one object with `bind_rows()`, and a shared overlay (park outline plus Rhino Range) is defined once for the Kenya-wide maps that follow. Every map is drawn with *tmap* (`tm_shape()` + `tm_polygons()` / `tm_borders()`).
+
+## Africa and Kenya
+
+[`r src("# Africa Country Boundary import", "# Interactive Africa Country Boundaries")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Africa_Country_Boundaries.png", "Country boundaries of Africa",
+        "Country boundaries of Africa from Natural Earth at 1:50m (WGS 84), loaded with `rnaturalearth::ne_countries()`. South Sudan is shown; Somaliland, a separate polygon in Natural Earth, is merged into Somalia so that each country appears once, and the code stops if South Sudan or Kenya is missing. A reference map that places Kenya on the continent.", "55%")
+```
+
+[`r src("#Focusing on Kenya", "# Interactive Kenya Administrative Boundary")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Kenya_s_Administrative_Boundary.png", "Kenya's administrative boundary",
+        "The national boundary of Kenya, read from *kenya_admin_boundary_wgs84.shp*. It is used later to clip the Kenya-wide rasters (RPI quality, PML_V2 and land cover).", "50%")
+```
+
+[`r src("# Focusing on Kenya's Terrestrial Protected Areas", "# Interactive Kenya Terrestrial Protected Areas")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Kenya_Terrestrial_Protected_Areas.png", "Kenya's terrestrial protected areas",
+        "Kenya's terrestrial protected areas (green) drawn over the national boundary (grey). The Tsavo parks in the south-east are the largest block of protected land in the country.", "50%")
+```
+
+## Tsavo West, Ngulia Sanctuary and the IPZ
+
+[`r src("# Importing Tsavo West National Park Boundary", "# Interactive Tsavo West National Park")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Tsavo_West_National_Park.png", "Tsavo West National Park",
+        paste0("The Tsavo West National Park polygon from the World Database on Protected Areas (April 2025). It covers about ", fx(Facts$zone_area_km2$tsavo_west, 0), " km^2^ and is the study area of the rhino analysis."), "45%")
+```
+
+[`r src("# Importing Rhino Expansion Area Boundary", "# Interactive Ngulia Sanctuary")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Ngulia_Sanctuary_Rhino_Expansion_Area_within_Tsavo_West_NP.png", "Ngulia Sanctuary within Tsavo West",
+        paste0("Ngulia Rhino Sanctuary (orange) inside the park boundary (black). The polygon covers about ", fx(Facts$zone_area_km2$ngulia, 0), " km^2^."), "45%")
+```
+
+[`r src("# Interactive Tsavo West Intensive Protection Zone")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Tsavo_West_Intensive_Protection_Zone_within_Tsavo_West_NP.png", "The Intensive Protection Zone within Tsavo West",
+        paste0("The Intensive Protection Zone (orange) inside the park boundary (black). It covers about ", fx(Facts$zone_area_km2$ipz, 0), " km^2^ in the north of the park."), "45%")
+```
+
+## The Rhino Range
+
+**What this does.** The chunks check the coordinate reference systems, add a `ZONE` label to each polygon, merge Ngulia and the IPZ into `TsavoWest.Rhino.Range`, transform every vector layer to the RPI's coordinate system, and define `TW.Overlay`, the park outline plus Rhino Range that is added to the Kenya-wide maps.
+
+[`r src("#Checking Coordinate Reference Systems", "# Interactive Tsavo West Rhino Range")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Tsavo_West_Rhino_Range_Ngulia_Sanctuary_Intensive_Protection_Zone_with.png", "The Rhino Range: Ngulia Sanctuary and the IPZ",
+        "The Rhino Range (orange) is Ngulia Sanctuary together with the Intensive Protection Zone. Ngulia lies entirely inside the IPZ, so the two polygons overlap and the Rhino Range has the same outline as the IPZ. The rest of the park (Tsavo West excluding the Rhino Range) is the *expansion zone* used in every comparison.", "45%")
+```
+
+# Mean RPI in each zone
+
+**What this does.** For each zone the RPI stack is clipped with `crop()` and `mask()`, the hydrological years are averaged with `mean(..., na.rm = TRUE)`, and the result is mapped with a continuous viridis colour scale. RPI is the ratio of actual to potential gross primary productivity, so values near 1 mean vegetation is producing close to what the climate allows.
+
+[`r src("## Visualising Tsavo West NP - RPI")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Spatial_Distribution_of_Mean_RPI_in_Tsavo_West_NP.png", "Mean RPI in Tsavo West NP",
+        paste0("Mean RPI of every pixel in the park, averaged over the ", Facts$rpi$layers, " hydrological years. Yellow is high relative productivity, purple low. The white strip in the north is a gap in the RPI data (it crosses Ngulia Sanctuary and the Rhino Range)."), "55%")
+```
+
+[`r src("## Visualising Ngulia Sanctuary - RPI")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Spatial_Distribution_of_Mean_RPI_in_Ngulia_Sanctuary.png", "Mean RPI in Ngulia Sanctuary",
+        "Mean RPI inside Ngulia Sanctuary. The strip without RPI data crosses the sanctuary, so only about half of its area has values; statistics for Ngulia rest on few pixels.", "55%")
+```
+
+[`r src("## Visualising Tsavo West IPZ - RPI")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Spatial_Distribution_of_Mean_RPI_in_Tsavo_West_s_Intensive_Protection_.png", "Mean RPI in the Intensive Protection Zone",
+        "Mean RPI inside the Intensive Protection Zone, with the same colour scale logic as the park map.", "55%")
+```
+
+[`r src("## Visualising Tsavo West Rhino Range - RPI")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Spatial_Distribution_of_Mean_RPI_in_Tsavo_West_Rhino_Range.png", "Mean RPI in the Rhino Range",
+        "Mean RPI inside the Rhino Range (Ngulia Sanctuary and the IPZ together).", "55%")
+```
+
+# Kenya-wide context layers (preliminary section)
+
+**What this does.** Before the zone comparisons, the script maps three Kenya-wide datasets with the park and Rhino Range overlaid. Each raster is reprojected to the RPI's coordinate system, cropped and masked to Kenya, and drawn in seven quantile classes (`tm_scale_intervals(style = "quantile", n = 7)`) so that the colours spread evenly over the data. `tmap_arrange()` places the panels side by side.
+
+## Quality of the RPI model
+
+[`r src("## Clipping Temporal Performance", "# Mapping Temporal Performance Metrics")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("arrange_Map_MAE_Map_RMSE_Map_Rsqd.png", "How well the RPI's potential-productivity model fits",
+        "Three measures of the RPI model's accuracy for each pixel across Kenya, from the RPI temporal-performance layer: mean absolute error (MAE), root mean squared error (RMSE) and R-squared, each in seven quantile classes. Tsavo West is outlined in black and the Rhino Range in red. They show where RPI values are more or less reliable.")
+```
+
+## Water-energy fluxes (PML_V2)
+
+[`r src("# Inspecting the Gap within the Rhino Range", "# Map 1 -> PMLv2")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("arrange_PMLv_GPP_Map_PMLv_EC_Map_PMLv_ES_Map_PMLv_EI_Map.png", "PML_V2 productivity and water fluxes across Kenya",
+        "PML_V2 mean gross primary productivity (GPP, gC per square metre per year), canopy transpiration (Ec), soil evaporation (Es) and interception (Ei) (mm), each in seven quantile classes, with Tsavo West and the Rhino Range outlined. The layers were exported from Google Earth Engine.", "85%")
+```
+
+## Land cover
+
+[`r src("# Map 2 -> Study Pixels")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("arrange_StudyPixelsKenya_IGBP_Map_StudyPixelsKenya_Trees_Map_StudyPixe.png", "Land cover across Kenya's rangelands",
+        "The MODIS IGBP land-cover class and the fractions (0 to 1) of tree cover, shrubland, grassland, bare ground and all rangelands. The layers cover rangelands only, so other land is blank. Note how differently the two products describe Tsavo: IGBP calls almost all of it grassland, while the shrubland fraction is high.", "85%")
+```
+
+# Section 1: zone-level RPI summaries
+
+**What this does.** This section turns the rasters into tables that every later analysis uses. No maps are drawn here.
+
+* The RPI layers are named by hydrological year (September to August).
+* The expansion zone is created with `st_difference()`: Tsavo West minus the Rhino Range.
+* A reusable function, `extract_zone_pixels()`, crops and masks the RPI stack to a zone and returns every pixel value in long format (one row per pixel per year). It is applied to the five zones (park, expansion zone, Rhino Range, Ngulia, IPZ) and the results are stacked into `RPI.All.Zones.Pixels`.
+* `RPI.Zone.Annual.Summary` (zone by year) and `RPI.Zone.Overall.Summary` (zone over all years) hold means, medians, standard deviations and quantiles.
+
+[`r src("# Name RPI layers by Hydrological Year", "# Used for the static habitat gap comparison")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+The result, `RPI.Zone.Overall.Summary` (from *report/results*):
+
+```{r}
+z <- rd("RPI.Zone.Overall.Summary.csv")[, c("ZONE", "Mean.RPI", "Median.RPI", "SD.RPI", "N.Pixels.Total")]
+names(z) <- c("Zone", "Mean RPI", "Median RPI", "SD", "Pixel-years")
+kbl(z, digits = 3)
+```
+
+**Extension: fluxes and land cover by zone.** The same idea is applied to PML_V2 and the land-cover layers. They are aligned to the RPI's coordinate system (nearest-neighbour resampling for the IGBP classes, which are categories), clipped to the park, and extracted per zone. The IGBP class is summarised as the share of pixels in each class. `Unified.Zone.Profile` joins RPI, fluxes and land cover into one row per zone.
+
+[`r src("# Confirm band names before extracting", "# Build the Unified Zone Profile Table")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+# Section 2: temporal trend analysis
+
+**What this does.** It asks whether productivity is changing, and whether the Rhino Range's advantage is growing.
+
+* A 5-year centred rolling mean (`slider::slide_dbl(.before = 2, .after = 2)`) smooths the rainfall-driven year-to-year swings.
+* `trend::sens.slope()` gives the Theil-Sen slope (the median of all pairwise slopes, robust to outliers) and the Mann-Kendall test of each zone's annual series.
+* `terra::app()` runs the same test on every pixel's series, for pixels with at least eight years of data, producing a slope raster and a p-value raster.
+* The productivity gap (Rhino Range minus expansion zone) is tested for a trend in the same way.
+* The share of pixels with a significant increase, decrease or no trend is counted per zone.
+
+[`r src("# Step 1: Add 5-year rolling mean", "# Step 5: Pixel-level trend breakdown by zone")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+The zone trends (from *report/results*):
+
+```{r}
+t <- rd("RPI.Zone.Trends.csv")[, c("ZONE", "Sen.Slope", "P.Value", "Trend.Direction")]
+g <- rd("RPI.Gap.Trend.Summary.csv")
+t <- rbind(t, data.frame(ZONE = "Gap (Rhino Range minus expansion zone)", Sen.Slope = g$Sen.Slope, P.Value = g$P.Value, Trend.Direction = "No Significant Trend"))
+names(t) <- c("Series", "Theil-Sen slope (RPI per year)", "p-value", "Result")
+kbl(t, digits = c(0, 5, 2, 0))
+```
+
+**The trend maps.** The pixel rasters are mapped three ways: the slope of every pixel, the slope only where it is significant, and a three-class map.
+
+[`r src("# Map 2.1: Sen's Slope")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Map.SenSlope.png", "Theil-Sen slope of RPI for every pixel",
+        "The trend in each pixel's RPI (change per year) over the record. The colour scale is centred on zero, so red is decline and green increase. Most of the park is pale: changes are small.", "55%")
+```
+
+[`r src("# Map 2.2: Trend Significance mask")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Map.SenSlope.Significant.png", "Slope where the trend is significant",
+        "The same slopes, shown only where the Mann-Kendall test is significant (p < 0.05). Everything else is masked out, which shows how little of the park has a detectable trend.", "55%")
+```
+
+[`r src("# Map 2.3: Trend Category map", "# Switching to Interactive mode for the above plot")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Map.TrendCategory.png", "Trend classes",
+        "Each pixel classified as significant decrease (red), no significant trend (pale yellow) or significant increase (green) with `ifel()`. Declines cluster along the north-western margin of the park; increases in the south and south-west.", "55%")
+```
+
+[`r src("# Arrange all these three Section 2 maps")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("arrange_Map_SenSlope_Map_SenSlope_Significant_Map_TrendCategory.png", "The three trend maps side by side",
+        "`tmap_arrange()` places the three trend maps next to each other for comparison: all slopes (left), significant slopes (centre) and trend classes (right).")
+```
+
+# Section 3: habitat gap analysis
+
+**What this does.** These figures compare the Rhino Range with the rest of the park. A shared colour palette (`Zone.Colours`) and theme (`theme_rpi()`) keep every zone the same colour in every figure. The figures are built with *ggplot2*: violins and boxes for distributions, lines and ribbons for time series, and a *tmap* raster map for the spatial view.
+
+[`r src("# Shared colour palette")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+[`r src("# FIGURE 3.1")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Fig3.1.RPI.Distribution.Comparison.png", "RPI distribution in each zone",
+        "Violin and box plots of annual RPI values (5,000 pixel-year values sampled per zone, with `slice_sample()`, to keep plotting fast). The white point is the median and the dashed line marks RPI = 1. The Rhino Range sits higher than the expansion zone, but the distributions overlap strongly.", "88%")
+```
+
+[`r src("# FIGURE 3.2")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Fig3.2.RPI.TimeSeries.RollingMean.png", "Annual RPI by zone",
+        "Annual mean RPI for the park, the expansion zone and the Rhino Range. Thin lines are annual means, bold lines with markers the 5-year rolling mean, and ribbons the interquartile range of the pixel values. The zones rise and fall together with the rains.", "88%")
+```
+
+[`r src("# FIGURE 3.3")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Fig3.3.Gap.Trajectory.png", "The productivity gap over time",
+        "The annual gap (Rhino Range minus expansion zone; grey line and points) and its 5-year rolling mean (green). Green shading marks years in which the Rhino Range was more productive. The annotated Theil-Sen slope shows the gap is stable.", "88%")
+```
+
+[`r src("# FIGURE 3.4")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Fig3.4.RPI.Spatial.Gap.Map.png", "Mean RPI with the Rhino Range highlighted",
+        "Mean RPI across the park with the Rhino Range (white outline) and Ngulia Sanctuary (purple outline) drawn on top. The white vertical strip and speckles are cells without RPI data; the large white block in the east lies outside the park.", "60%")
+```
+
+# Section 4A: land cover and RPI
+
+**What this does.** It tests whether land cover or fluxes explain where RPI is high. To avoid resampling, every layer is *sampled at the centres of the RPI pixels*: the pixel centroids become a `SpatVector` of points, and `terra::extract()` reads the land-cover, PML_V2 and IGBP values at those points. The results are joined into one table, `Pixel.CrossAnalysis` (one row per pixel), checked for missing values, and binned into shrubland classes.
+
+[`r src("# Step 0: Collapse RPI pixels to mean per pixel", "# Step 8: Subsample for plotting")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+[`r src("# FIGURE 4.1")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Fig4.1.RPI.Shrub.png", "Mean RPI against shrubland cover",
+        "Each hexagon counts pixels (logarithmic colour scale) with a given shrubland cover and mean RPI; the green line is a LOESS smoother. The lines are almost flat: within a zone, more shrubland does not mean higher RPI.", "95%")
+```
+
+[`r src("# FIGURE 4.2")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Fig4.2.RPI.Grass.png", "Mean RPI against grassland cover",
+        "The same view for grassland cover. Again there is little relationship within zones.", "95%")
+```
+
+[`r src("# FIGURE 4.3")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Fig4.3.Correlation.Heatmap.png", "Correlations between RPI, land cover and fluxes",
+        "Spearman rank correlations, calculated with `cor(method = \"spearman\")` for each zone, between each pixel's mean RPI and the land-cover fractions and PML_V2 fluxes. Correlations with GPP and transpiration are strong (about 0.7); with land cover they are weak.", "95%")
+```
+
+[`r src("# FIGURE 4.4")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Fig4.4.Shrub.Profiles.png", "RPI by shrubland class",
+        "Pixels grouped into four shrubland classes (below 25%, 25-50%, 50-75%, 75% or more). The labels at the top give the number of pixels in each class. RPI barely changes across classes, confirming the flat lines of the hexagon plot.")
+```
+
+# Section 4B: terrain and hydrology
+
+**What this does.** It adds the terrain and water information that RPI does not capture.
+
+* **Elevation:** `elevatr::get_elev_raster()` downloads SRTM elevation for the park (zoom 10, about 76 m cells) and caches it in *data/Terrain/*.
+* **Terrain:** `terra::terrain()` derives slope, aspect, the topographic position index and the terrain ruggedness index (TRI); aspect is grouped into eight directions.
+* **Hydrology (WhiteboxTools):** the DEM is *breached* and *filled* so water can flow across it, a D8 flow accumulation gives the number of upslope cells draining to each cell, and the topographic wetness index is computed as ln(catchment / tan(slope)). Each output is saved to disk so it is not recomputed.
+* **Streams and water:** cells with more than 5,000 upslope cells become drainage lines, and `terra::gridDist()` measures the distance from every cell to the nearest drainage line (converted to km).
+* **Sampling:** the terrain stack is sampled at the RPI pixel centres (as in Section 4A) and summarised by zone.
+
+[`r src("# Step 1: Download SRTM DEM for Tsavo West", "# Step 8g: Rebuild subsampled plotting object")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+The zone summary (from *report/results*):
+
+```{r}
+tz <- rd("Terrain.Zone.Summary.csv")[, c("ZONE", "Mean.Elevation", "Mean.Slope", "Mean.TRI", "Mean.TWI", "Mean.Dist.Water", "Pct.Within.5km")]
+names(tz) <- c("Zone", "Elevation (m)", "Slope (deg)", "TRI", "TWI", "Distance to water (km)", "Within 5 km of water (%)")
+kbl(tz, digits = c(0, 0, 2, 2, 2, 2, 1))
+```
+
+## Terrain and water maps
+
+[`r src("# Map B1: Elevation")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Map.Elevation.png", "Elevation",
+        "Elevation of Tsavo West in classes, with the Rhino Range (white) and Ngulia Sanctuary (purple) outlined. The class labels (lowland savanna to Ngulia Hills summit) are descriptions written in the script.", "60%")
+```
+
+[`r src("# Map B2: Slope")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Map.Slope.png", "Slope",
+        "Slope in degrees, in classes. Almost all of the park is flat or gently sloping; steeper ground is concentrated in the hills of the north, inside the Rhino Range. The legend descriptions (for example 'optimal rhino terrain') are assumptions written in the script.", "55%")
+```
+
+[`r src("# Map B3: TRI")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Map.TRI.png", "Terrain ruggedness index",
+        "The terrain ruggedness index: the mean absolute elevation difference between a cell and its eight neighbours. It follows slope closely.", "55%")
+```
+
+[`r src("# Map B4: TWI")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Map.TWI.png", "Topographic wetness index",
+        "The topographic wetness index. High values (valley floors and drainage lines) are where water and soil moisture collect.", "55%")
+```
+
+[`r src("# Map B5: Distance to Water")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Map.DistToWater.png", "Distance to the nearest drainage line",
+        "Distance from every cell to the nearest drainage line, in classes. The legend descriptions (for example 'within daily rhino range of water') are assumptions written in the script, not measured thresholds. This stream-network distance differs from the JRC surface-water distance used in the habitat models.", "60%")
+```
+
+[`r src("# Map B6: TWI + Stream Network combined")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Map.Hydro.Combined.png", "Drainage network over wetness",
+        "The drainage lines (cells with more than 5,000 upslope cells) drawn over the wetness index, showing how the stream network follows the wettest ground.", "55%")
+```
+
+## Terrain and water against RPI
+
+[`r src("# SECTION 4B FIGURES", "# Figure B1: Terrain profiles per zone")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("FigB1.Terrain.Profiles.png", "Terrain profiles of the zones",
+        "Distributions of elevation, slope, ruggedness and distance to water for the park, the expansion zone and the Rhino Range. The Rhino Range is rougher; distance to the stream network is similar in all zones.", "88%")
+```
+
+[`r src("# Figure B2:")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("FigB2.RPI.Elevation.png", "Mean RPI against elevation",
+        "Hexagon density of pixels by elevation and mean RPI, with a LOESS smoother. The purple band marks the Ngulia Hills above 1,200 m, where RPI rises.", "95%")
+```
+
+[`r src("# Figure B3:")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("FigB3.RPI.DistWater.png", "Mean RPI against distance to water",
+        "Mean RPI against stream-network distance to water. The orange dashed line marks 2 km, the distance the script takes as the limit for daily water access (an assumption).", "95%")
+```
+
+[`r src("# Figure B4:")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("FigB4.Extended.Heatmap.png", "Correlations including terrain and water",
+        "Spearman correlations between each pixel's mean RPI and fluxes, land cover, terrain and distance to water, by zone, with the variable groups separated. The fluxes remain the strongest correlates; Ngulia's larger values rest on a small sample.")
+```
+
+# Section 5: habitat suitability models
+
+**What this does.** It maps where habitat resembles what black rhinos already use in Tsavo West, and where cheetahs might find suitable conditions across the Tsavo Conservation Area. The section is built from four reusable "toolboxes" followed by the rhino and cheetah steps.
+
+## Settings and toolboxes
+
+* **Settings (`HSM.Config`):** a 500 m grid in UTM zone 37S, records from 2010 with coordinate uncertainty of 1,000 m or less, at least `r Facts$hsm$config$Min.Presences` records for a data-driven model, `r Facts$hsm$config$N.Iter` repetitions with fixed seeds, 70/30 training/testing split, `r Facts$hsm$config$N.Trees` trees, at most `r fx(Facts$hsm$config$Max.Train, 0)` presences per set, and a collinearity limit of `r Facts$hsm$config$Corr.Max`.
+* **Study areas:** Tsavo West with its zones (rhino), and the union of Tsavo East, Tsavo West, South Kitui, Chyulu Hills and the TTWCA ranches with a 10 km buffer followed by a 5 km inward buffer (cheetah).
+* **Toolbox 1, grid and predictors:** `make_hsm_template()` builds the 500 m grid; `to_grid()` crops each source raster and resamples it onto the grid once (bilinear for continuous layers, averaging for terrain); `water_distance_km()` turns the JRC surface-water layer into distance to water; `drop_collinear()` drops the lower-priority predictor of any pair with a Spearman correlation above the limit.
+* **Toolbox 2, records:** `get_gbif_occurrences()` downloads GBIF records by scientific name for the study-area box (cached to CSV), and `clean_records()` keeps field observations with small uncertainty, unrounded and unwithheld coordinates, inside the study area, one per 500 m cell.
+* **Toolbox 3, the model:** `fit_hsm_rf()` fits a *ranger* probability random forest `r Facts$hsm$config$N.Iter` times. In each repetition 5 km spatial blocks are split 70/30 into training and testing, balanced pseudo-absences are drawn inside each set, and accuracy on the held-out blocks is measured as AUC-ROC, AUC-PR and the threshold that maximises sensitivity plus specificity. The habitat suitability index (HSI) is the mean of the repetitions and its standard deviation measures uncertainty. `partial_dependence()` computes the response curves.
+* **Toolbox 4, outputs:** `prior_hsi()` builds the expert-prior index (trapezoidal 0-1 suitability per predictor, combined as a weighted geometric mean with a floor of 0.01); `hsi_zone_summary()` summarises HSI per zone after dissolving each zone's polygons; `map_hsi()` draws the maps; rasters and tables are written to *outputs/HSM/*.
+
+[`r src("# Step 1: HSM settings", "# Step 6: Toolbox 4")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+## Black rhino in Tsavo West
+
+**What this does.** Precise rhino locations are not available (GBIF holds `r rd("HSM_GBIF_quality.csv")$Records[1]` records here, almost all obscured), so every 500 m cell of the occupied Rhino Range (`r fx(Facts$hsm$rhino$presence_cells, 0)` cells) is a presence and pseudo-absences come from the rest of the park. The result is a *habitat-similarity* map: where the park resembles the Rhino Range, not where rhinos would choose to live. Human population density and the coarse CHIRPS rainfall layers are left out because inside a park they mostly encode position. The predictors used are `r paste(Facts$hsm$rhino$predictors_kept, collapse = ", ")`.
+
+[`r src("# Step 7: Rhino predictors", "# Step 9: Rhino model")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+Accuracy on the held-out blocks (mean of `r Facts$hsm$config$N.Iter` repetitions, from *report/results*):
+
+```{r}
+m <- rd("HSM_Rhino_Metrics_by_run.csv")
+kbl(data.frame(`AUC-ROC` = mean(m$AUC.ROC), `AUC-PR` = mean(m$AUC.PR), `True skill statistic` = mean(m$TSS), Threshold = mean(m$Threshold), check.names = FALSE), digits = 3)
+```
+
+These values are high mainly because the Rhino Range differs from the rest of the park; they do not validate the map as a prediction of rhino choice.
+
+[`r src("# Step 10: Rhino - what drives the HSI?")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Black_rhino_HSM_permutation_importance_mean_of_10_runs.png", "What drives the rhino model",
+        paste0("Permutation importance of each predictor, averaged over the ", Facts$hsm$config$N.Iter, " repetitions: how much the model's out-of-bag predictions get worse when that predictor is shuffled. Soil evaporation (Es), distance to JRC water and elevation matter most."), "80%")
+map_fig("Black_rhino_HSM_response_curves.png", "Response curves of the rhino model",
+        "Mean predicted suitability as one predictor varies between its 2nd and 98th percentiles while the others keep their observed values (500 sampled cells, three repetitions). Suitability rises sharply on slopes above about 1 degree, falls once soil evaporation exceeds about 47 mm, and peaks near 900 m. It also rises with distance from JRC-mapped water, because that water lies mostly outside the Rhino Range, not because rhinos avoid water.")
+```
+
+[`r src("# Step 11: Rhino - suitability map")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Map.HSI.Rhino.png", "Black rhino habitat suitability",
+        "The habitat suitability index (0-1) for black rhino: the similarity of each 500 m cell to the Rhino Range (red outline), averaged over the repetitions. High values outside the range appear along the western and north-eastern edges and in a patch in the south. The pale vertical strip is the gap in the RPI data.", "60%")
+```
+
+[`r src("# Step 12: Rhino - candidate expansion areas")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Candidate_rhino_expansion_habitat_within_5_km_of_water.png", "Candidate rhino expansion habitat",
+        paste0("Cells of the expansion zone within 5 km of JRC-mapped water: dark green where HSI is at or above the model threshold ('Rhino-Range-like', ",
+               fx(rd("Candidate.Summary.csv")$Area.km2[1], 0), " km^2^), orange where HSI is in the top 20% of the expansion zone but below the threshold (",
+               fx(rd("Candidate.Summary.csv")$Area.km2[2], 0), " km^2^). The candidates are small and scattered. The JRC layer is strict: only ",
+               fx(subset(rd("HSM_Rhino_water_by_zone.csv"), grepl("JRC", Water.Layer) & Unit == "Rhino Range (Ngulia + IPZ)")$Pct.Within.5km, 0),
+               "% of the existing Rhino Range lies within 5 km of it."), "60%")
+```
+
+## Cheetah across the Tsavo Conservation Area
+
+**What this does.** The cheetah steps build predictors for the whole study area (the TCA elevation model is downloaded once and cached), look for precise records (a supplied file first, otherwise GBIF), and choose the mode. With fewer than `r Facts$hsm$config$Min.Presences` precise records, `r Facts$hsm$cheetah$precise_presences` here, the script maps the expert-prior index instead of fitting a model. The index's weights are illustrative and unvalidated, and 'suitable' means the best third of the study area.
+
+[`r src("# Step 13: Cheetah predictors", "# Step 16: Cheetah - suitability map")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Map.HSI.Cheetah.png", "Cheetah habitat suitability (expert-prior index)",
+        "The expert-prior index (0-1) across the Kenyan Tsavo Conservation Area, combining tree cover, shrubland, grassland, RPI, slope, population density and distance to water. Black lines outline the five management units. White areas inside the outline have no data. Treat it as a placeholder until precise records allow a data-driven model.", "60%")
+```
+
+# Figures added by the export script
+
+**What this does.** *scripts/Report_Assets.R* runs the analysis script from top to bottom with `knitr::purl()` and `eval()`, saves every map it displays, and then builds four extra figures and the result tables that the report and this page read. Its helper functions name each figure, size it, remove plot titles (captions replace them), trim white margins and skip exact duplicates.
+
+[`r src_lines(Assets.File, "# Report_Assets.R", "# 3. Figures built for the report", "scripts/Report_Assets.R")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+[`r src_lines(Assets.File, "# 3a. Study area overview", "# 3b. Predictor correlations", "scripts/Report_Assets.R")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Study_area_overview.png", "Study areas of the rhino and cheetah analyses",
+        "(a) Kenya with its protected areas and the cheetah study area (red). (b) The Tsavo Conservation Area study area: the five units and the boundary used for the cheetah analysis (dashed red). (c) Tsavo West with the IPZ (the Rhino Range), Ngulia Sanctuary and the expansion zone. Drawn with ggplot2 `geom_sf()` and combined with *patchwork*.")
+```
+
+[`r src_lines(Assets.File, "# 3b. Predictor correlations", "# 3c. Suitability by zone", "scripts/Report_Assets.R")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Predictor_correlations.png", "Correlations among the candidate predictors",
+        "Spearman correlations among the candidate predictors for the rhino (a) and cheetah (b) study areas, from 5,000 sampled cells. An asterisk marks predictors that the data-driven model does not use (removed by the collinearity filter, or excluded by design for the rhino). The cheetah index uses its own seven predictors.")
+```
+
+[`r src_lines(Assets.File, "# 3c. Suitability by zone", "# 3d. Spread of the rhino HSI", "scripts/Report_Assets.R")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("HSI_by_zone.png", "Suitability values by zone",
+        "Distribution of HSI values: (a) black rhino by zone, with the model threshold dashed; (b) cheetah by management unit, with the top-third cut-off dashed.")
+```
+
+[`r src_lines(Assets.File, "# 3d. Spread of the rhino HSI", "# 4. Result tables", "scripts/Report_Assets.R")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+```{r, results = "asis"}
+map_fig("Rhino_HSI_uncertainty.png", "Uncertainty of the rhino suitability map",
+        paste0("The standard deviation of HSI across the ", Facts$hsm$config$N.Iter, " repetitions. It is low over most of the park and highest along the south-western edge of the Rhino Range, where suitability changes from high to low."), "60%")
+```
+
+**Tables, water-layer test and reproducibility record.** The rest of the export script writes the result tables, refits the rhino model with the stream-network distance instead of JRC water to test how much the candidate area depends on the water layer, and saves the key numbers, software versions, seeds and data checksums.
+
+[`r src_lines(Assets.File, "# 4. Result tables", NULL, "scripts/Report_Assets.R")`]{.src-note}
+
+```{r, code = .code, eval = FALSE, echo = TRUE}
+```
+
+The water-layer test (from *report/results*):
+
+```{r}
+s <- rd("HSM_Rhino_water_sensitivity.csv")[, c("Water.Layer", "AUC.ROC", "Expansion.Zone.above.threshold.km2", "Candidate.RangeLike.km2", "Candidate.Best20.km2")]
+names(s) <- c("Water layer", "AUC-ROC", "At or above threshold (km2)", "Rhino-Range-like within 5 km of water (km2)", "Best 20% within 5 km of water (km2)")
+kbl(s, digits = c(0, 3, 0, 0, 0))
+```
+
+# Earth Engine export script
+
+**What this does.** *scripts/gee/01_TCA_HSM_predictors_export.js* runs in the Google Earth Engine Code Editor. It exports, for an envelope around the Tsavo Conservation Area and the years 2010-2024: CHIRPS rainfall (annual and dry-season totals and their variability, about 5.6 km cells), MODIS NDVI (mean and dry-season mean, 250 m, using quality-filtered observations) and JRC surface water (90 m, aggregated from 30 m so that thin rivers survive). Files go to the Google Drive folder *TsavoHSM_GEE_Exports* in UTM 37S; download them into *data/gee_exports/* before running Section 5.
+
+[`r src_lines(GEE.File, "", NULL, "scripts/gee/01_TCA_HSM_predictors_export.js")`]{.src-note}
+
+```{js, code = .code, eval = FALSE, echo = TRUE, class.source = "foldable"}
+```
+
+# Reproducing this page
+
+1. Run `source("scripts/Report_Assets.R")` in RStudio (with the project open) after any change to the analysis. It re-runs the analysis (about 5-10 minutes; it needs the large rasters) and refreshes *report/figures* and *report/results*.
+2. Open *report/Tsavo_Code_Walkthrough.Rmd* and click **Knit**. Knitting takes seconds, because the code is displayed rather than run.
+
+If the analysis script has changed since the figures were exported, a red note at the top of the page says so.
+
+# Completeness check
+
+```{r completeness, results = "asis"}
+Missing.Chunks <- setdiff(Chunks$id, Shown)
+Missing.Figs   <- setdiff(list.files(Fig.Dir, pattern = "\\.png$"), Fig.Used)
+cat(sprintf("This page shows all %d code chunks of the analysis script: %s. It shows %d of the %d figures in *report/figures*: %s.\n\n",
+            nrow(Chunks), if (length(Missing.Chunks) == 0) "none is missing" else paste0(length(Missing.Chunks), " are not yet described and are listed below"),
+            length(unique(Fig.Used)), length(list.files(Fig.Dir, pattern = "\\.png$")),
+            if (length(Missing.Figs) == 0) "none is missing" else "the rest are listed below"))
+```
+
+```{r missing-code, results = "asis"}
+if (length(Missing.Chunks) > 0) {
+  cat("## Code not yet described\n\n")
+  .code <- unlist(lapply(Missing.Chunks, function(k) c(sprintf("# ---- chunk %d (lines %d-%d) ----", k, Chunks$start[k], Chunks$end[k]), Chunk.Code[[k]], "")))
+  cat("```r\n", paste(.code, collapse = "\n"), "\n```\n\n", sep = "")
+}
+if (length(Missing.Figs) > 0) {
+  cat("## Figures not yet described\n\n")
+  for (f in Missing.Figs) map_fig(f, f, "Not yet described on this page.")
+}
+```
